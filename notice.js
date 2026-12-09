@@ -1,20 +1,23 @@
 
-/* CHEBU weekend delivery notice v2 */
+/* CHEBU weekend delivery notice v3 */
 (function () {
   'use strict';
   if (window.__chebuWeekendNoticeLoaded) return;
   window.__chebuWeekendNoticeLoaded = true;
 
-  var KEY = 'chebu_weekend_delivery_notice';
-  var months = ['janvārī','februārī','martā','aprīlī','maijā','jūnijā',
-    'jūlijā','augustā','septembrī','oktobrī','novembrī','decembrī'];
+  var allowed = ['00078', '00208', '00221'];
+  var id = 'chebu-weekend-delivery-notice';
+  var eligible = false, attached = false, revision = 0;
 
-  var preview = new URLSearchParams(window.location.search)
+  var preview = new URLSearchParams(location.search)
     .get('chebu_notice_preview') === '1';
 
-  var exceptions = {};
+  try {
+    preview = preview ||
+      sessionStorage.getItem('chebu_notice_preview') === '1';
+  } catch (e) {}
 
-  var rigaDate = new Intl.DateTimeFormat('en-GB', {
+  var riga = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Riga',
     year: 'numeric',
     month: '2-digit',
@@ -24,101 +27,166 @@
     hourCycle: 'h23'
   });
 
-  function localTime(now) {
-    var parts = {};
-    rigaDate.formatToParts(now).forEach(function (p) {
-      parts[p.type] = p.value;
-    });
-    return {
-      date: new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day)),
-      minutes: (+parts.hour * 60) + (+parts.minute)
-    };
-  }
+  var months = [
+    'janvārī','februārī','martā','aprīlī',
+    'maijā','jūnijā','jūlijā','augustā',
+    'septembrī','oktobrī','novembrī','decembrī'
+  ];
 
-  function plusDays(d, n) {
-    var copy = new Date(d.getTime());
-    copy.setUTCDate(copy.getUTCDate() + n);
-    return copy;
-  }
+  var exceptions = {};
 
-  function dateLabel(a, b) {
-    if (a.getUTCFullYear() === b.getUTCFullYear() &&
-        a.getUTCMonth() === b.getUTCMonth()) {
-      return a.getUTCDate() + '.–' + b.getUTCDate() +
-        '. ' + months[b.getUTCMonth()];
-    }
-    return a.getUTCDate() + '. ' + months[a.getUTCMonth()] +
-      ' – ' + b.getUTCDate() + '. ' + months[b.getUTCMonth()];
+  function plus(d, n) {
+    var x = new Date(d.getTime());
+    x.setUTCDate(x.getUTCDate() + n);
+    return x;
   }
 
   function message(now) {
-    var local = localTime(now);
-    var today = local.date;
-    var day = today.getUTCDay();
+    var p = {};
+    riga.formatToParts(now).forEach(function (x) {
+      p[x.type] = x.value;
+    });
 
-    var active = (day === 6 && local.minutes >= 9 * 60) ||
-      (day === 0 && local.minutes < 22 * 60);
+    var d = new Date(Date.UTC(
+      +p.year, +p.month - 1, +p.day
+    ));
 
-    if (!active && !preview) return '';
+    var day = d.getUTCDay();
+    var min = +p.hour * 60 + +p.minute;
 
-    if (day !== 6 && day !== 0) {
-      today = plusDays(today, (6 - day + 7) % 7);
-      day = 6;
-    }
+    if (!preview && !(
+      (day === 6 && min >= 540) ||
+      (day === 0 && min < 1320)
+    )) return '';
 
-    var saturday = day === 0 ? plusDays(today, -1) : today;
-    var override = exceptions[saturday.toISOString().slice(0, 10)];
+    var sat = day === 0
+      ? plus(d, -1)
+      : plus(d, (6 - day + 7) % 7);
 
-    var sunday = override
+    var override = exceptions[
+      sat.toISOString().slice(0, 10)
+    ];
+
+    var a = override
       ? new Date(override[0] + 'T00:00:00Z')
-      : plusDays(saturday, 8);
+      : plus(sat, 8);
 
-    var monday = override
+    var b = override
       ? new Date(override[1] + 'T00:00:00Z')
-      : plusDays(saturday, 9);
+      : plus(sat, 9);
+
+    var label =
+      a.getUTCMonth() === b.getUTCMonth() &&
+      a.getUTCFullYear() === b.getUTCFullYear()
+      ? a.getUTCDate() + '.–' +
+        b.getUTCDate() + '. ' +
+        months[b.getUTCMonth()]
+      : a.getUTCDate() + '. ' +
+        months[a.getUTCMonth()] + ' – ' +
+        b.getUTCDate() + '. ' +
+        months[b.getUTCMonth()];
 
     return 'Pasūtot tagad, piegāde: ' +
-      dateLabel(sunday, monday) +
-      ' (ēdienkarte var mainīties).';
+      label + ' (ēdienkarte var mainīties).';
   }
 
-  var previous;
-  var needsRefresh = false;
+  function render() {
+    var old = document.getElementById(id);
+    var text = eligible ? message(new Date()) : '';
 
-  function update() {
-    var title = message(new Date());
+    var button = text && Array.from(
+      document.querySelectorAll(
+        'button, [role="button"], input[type="submit"], a.form-control__button'
+      )
+    ).find(function (el) {
+      var label = (el.value || el.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
 
-    if (title !== previous) {
-      window.ec = window.ec || {};
-      window.ec.order = window.ec.order || {};
-      window.ec.order.extraFields =
-        window.ec.order.extraFields || {};
+      return el.getClientRects().length &&
+        ['doties uz maksājumu',
+         'go to payment',
+         'proceed to payment'].indexOf(label) !== -1;
+    });
 
-      if (title) {
-        window.ec.order.extraFields[KEY] = {
-          title: title,
-          type: 'empty',
-          required: false,
-          available: true,
-          checkoutDisplaySection: 'payment_details'
-        };
-      } else if (window.ec.order.extraFields[KEY]) {
-        window.ec.order.extraFields[KEY].available = false;
-      }
-
-      needsRefresh = Boolean(title || previous);
-      previous = title;
+    if (!button) {
+      if (old) old.remove();
+      return;
     }
 
-    if (needsRefresh && window.Ecwid &&
-        typeof window.Ecwid.refreshConfig === 'function') {
-      needsRefresh = false;
-      window.Ecwid.refreshConfig();
+    var anchor =
+      button.closest('.form-control--button') || button;
+
+    var notice = old || document.createElement('div');
+
+    notice.id = id;
+    notice.style.cssText =
+      'font-size:15px;line-height:1.5;color:inherit;' +
+      'margin:12px 0;font-weight:500;';
+
+    if (notice.textContent !== text) {
+      notice.textContent = text;
+    }
+
+    if (notice.nextElementSibling !== anchor) {
+      anchor.parentNode.insertBefore(notice, anchor);
     }
   }
 
-  update();
-  window.setInterval(update, 1000);
-  window.addEventListener('focus', update);
-  document.addEventListener('visibilitychange', update);
+  function applyCart(cart) {
+    var items = cart && cart.items;
+
+    eligible = Array.isArray(items) &&
+      items.length > 0 &&
+      items.every(function (item) {
+        return item.product &&
+          allowed.indexOf(
+            String(item.product.sku)
+          ) !== -1;
+      });
+
+    render();
+  }
+
+  function readCart() {
+    var ticket = ++revision;
+
+    try {
+      window.Ecwid.Cart.get(function (cart) {
+        if (ticket === revision) applyCart(cart);
+      });
+    } catch (e) {
+      eligible = false;
+      render();
+    }
+  }
+
+  function attach() {
+    if (attached) return;
+
+    var ecwid = window.Ecwid;
+
+    if (!ecwid || !ecwid.Cart ||
+        !ecwid.Cart.get ||
+        !ecwid.OnCartChanged ||
+        !ecwid.OnPageLoaded) return;
+
+    attached = true;
+
+    ecwid.OnCartChanged.add(function (cart) {
+      ++revision;
+      applyCart(cart);
+    });
+
+    ecwid.OnPageLoaded.add(readCart);
+    readCart();
+  }
+
+  attach();
+
+  setInterval(function () {
+    attach();
+    render();
+  }, 500);
 })();
